@@ -385,7 +385,7 @@ async function main(): Promise<void> {
           await indicator.update?.(text);
         }
       },
-      minDisplayIntervalMs: host.id === "rex" ? 250 : 900,
+      minDisplayIntervalMs: host.id === "rex" ? 250 : liveComposerProgress ? 900 : 200,
     });
 
     try {

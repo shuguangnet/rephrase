@@ -273,21 +273,23 @@ export async function startLoadingIndicator(options: {
   bracketedPaste: boolean;
 }): Promise<LoadingIndicator> {
   const { target, agent, originalDraft, bracketedPaste } = options;
+  const writeLine = async (text: string) => {
+    await writeTerminalPayload(
+      target,
+      formatInjectionPayload(text, {
+        agent,
+        clear: true,
+        bracketedPaste,
+        submit: false,
+      }),
+    );
+  };
 
   return createLoadingIndicator({
     scope: "rex",
     originalDraft,
-    write: async (text) => {
-      await writeTerminalPayload(
-        target,
-        formatInjectionPayload(text, {
-          agent,
-          clear: true,
-          bracketedPaste,
-          submit: false,
-        }),
-      );
-    },
+    write: writeLine,
+    update: writeLine,
   });
 }
 

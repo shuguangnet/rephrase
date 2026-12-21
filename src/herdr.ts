@@ -300,39 +300,55 @@ export async function startHerdrLoadingIndicator(options: {
   agent?: AgentId;
   originalDraft: string;
   reattachImagePaths?: string[];
+  liveUpdates?: boolean;
 }): Promise<LoadingIndicator> {
   const originalLines = options.originalDraft.split("\n").length;
   let clearedOriginal = false;
 
+  const writeProgress = async (text: string) => {
+    const isRestore = clearedOriginal;
+    const clearLineCount = isRestore ? 1 : originalLines;
+    clearedOriginal = true;
+    await writeHerdrText({
+      paneId: options.paneId,
+      text,
+      agent: options.agent,
+      clear: true,
+      clearLineCount,
+      reattachImagePaths: isRestore ? options.reattachImagePaths : undefined,
+      submit: false,
+    });
+  };
+
   return createLoadingIndicator({
     scope: "herdr",
     originalDraft: options.originalDraft,
-    write: async (text) => {
-      const isRestore = clearedOriginal;
-      const clearLineCount = isRestore ? 1 : originalLines;
-      clearedOriginal = true;
-      await writeHerdrText({
-        paneId: options.paneId,
-        text,
-        agent: options.agent,
-        clear: true,
-        clearLineCount,
-        reattachImagePaths: isRestore ? options.reattachImagePaths : undefined,
-        submit: false,
-      });
-    },
+    write: writeProgress,
+    update: options.liveUpdates
+      ? async (text) => {
+          await writeHerdrText({
+            paneId: options.paneId,
+            text,
+            agent: options.agent,
+            clear: true,
+            clearLineCount: 1,
+            submit: false,
+          });
+        }
+      : undefined,
   });
 }
 
 export const herdrHost: TerminalHost = {
   id: "herdr",
   captureSnapshot: (target) => captureHerdrSnapshot(target?.blockId),
-  startLoadingIndicator: ({ snapshot, agent, originalDraft, reattachImagePaths }) =>
+  startLoadingIndicator: ({ snapshot, agent, originalDraft, reattachImagePaths, liveUpdates }) =>
     startHerdrLoadingIndicator({
       paneId: snapshot.blockId!,
       agent,
       originalDraft,
       reattachImagePaths,
+      liveUpdates,
     }),
   writeText: ({ snapshot, text, agent, clear, reattachImagePaths, submit }) =>
     writeHerdrText({

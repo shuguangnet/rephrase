@@ -1,8 +1,16 @@
 import { createAnthropic } from "@anvia/anthropic";
 import { createOpenAI, createOpenAICompatible } from "@anvia/openai";
-import { generateCompletion, type CompletionModel } from "@anvia/core/completion";
+import {
+  type CompletionModel,
+  type CompletionModelStreamEvent,
+  type JsonObject,
+  generateCompletion,
+  isStreamingCompletionModel,
+  textFromAssistantContent,
+} from "@anvia/core/completion";
 import { resolveApiKey } from "./config.ts";
 import { loadModePrompt } from "./modes.ts";
+import { sanitizeSummarySnippet, shouldDisplayReasoningSummary } from "./progress.ts";
 import { runProcess } from "./process.ts";
 import { loadProjectDocs } from "./project-context.ts";
 import { ensurePreservedTokens, extractPreservedTokens } from "./tokens.ts";
@@ -10,6 +18,8 @@ import type {
   AgentId,
   PluginConfig,
   RewriteMode,
+  RewriteProgressEvent,
+  RewriteProgressStage,
   RewriteRequest,
   RewriteResponse,
 } from "./types.ts";
@@ -128,9 +138,172 @@ function createModelFromConfig(config: PluginConfig): CompletionModel {
   throw new Error(`Unsupported Anvia provider: ${provider}`);
 }
 
-function supportsReasoningEffort(model: CompletionModel): boolean {
-  const controls = model.controls as Record<string, unknown> | undefined;
-  return Boolean(controls && "reasoningEffort" in controls);
+function supportsReasoningEffortValue(model: CompletionModel, effort: string): boolean {
+  const controls = model.controls as
+    | { reasoningEffort?: { options?: readonly string[] } }
+    | undefined;
+  const control = controls?.reasoningEffort;
+
+  if (!control) return false;
+
+  if (!Array.isArray(control.options)) return true;
+
+  return control.options.includes(effort);
+}
+
+export interface BuiltLlmCallOptions {
+  controls?: { reasoningEffort: string };
+  providerOptions?: JsonObject;
+  temperature?: number;
+  effortSent?: string;
+  effortVia: "controls" | "providerOptions" | "none";
+  serviceTierSent?: string;
+}
+
+export function buildLlmCallOptions(
+  config: PluginConfig,
+  model: CompletionModel,
+): BuiltLlmCallOptions {
+  const { provider, effort, sendEffortParam, serviceTier, fast, temperature, reasoningSummary } =
+    config.llm;
+  const effectiveServiceTier = serviceTier ?? (fast === true ? "fast" : undefined);
+  const providerOptions: JsonObject = {};
+  let controls: { reasoningEffort: string } | undefined;
+  let effortSent: string | undefined;
+  let effortVia: "controls" | "providerOptions" | "none" = "none";
+
+  const canUseControl = supportsReasoningEffortValue(model, effort);
+  const wantsEffort = sendEffortParam === true || canUseControl;
+
+  if (wantsEffort) {
+    effortSent = effort;
+
+    if (canUseControl) {
+      controls = { reasoningEffort: effort };
+      effortVia = "controls";
+
+      if (provider === "openai" && reasoningSummary !== "off") {
+        providerOptions.reasoning = { summary: "auto" };
+      }
+    } else if (provider === "openai") {
+      // Non-GPT models (e.g. DeepSeek) do not expose @anvia/openai reasoningEffort controls;
+      // passing them via controls throws CompletionCapabilityError, so forward via providerOptions.
+      providerOptions.reasoning =
+        reasoningSummary === "off" ? { effort } : { effort, summary: "auto" };
+      effortVia = "providerOptions";
+    } else if (provider === "openai-compatible") {
+      providerOptions.reasoning_effort = effort;
+      effortVia = "providerOptions";
+    }
+  }
+
+  if (effectiveServiceTier && (provider === "openai" || provider === "openai-compatible")) {
+    providerOptions.service_tier = effectiveServiceTier;
+  }
+
+  return {
+    controls,
+    providerOptions: Object.keys(providerOptions).length > 0 ? providerOptions : undefined,
+    temperature: effortVia === "none" ? temperature : undefined,
+    effortSent,
+    effortVia,
+    serviceTierSent: effectiveServiceTier,
+  };
+}
+
+function extractRawResponseMetadata(rawResponse: unknown): {
+  resolvedModel?: string;
+  serviceTierReturned?: string | null;
+} {
+  if (!rawResponse || typeof rawResponse !== "object") return {};
+
+  const obj = rawResponse as Record<string, unknown>;
+  const resolvedModel = typeof obj.model === "string" ? obj.model : undefined;
+  const serviceTierReturned =
+    typeof obj.service_tier === "string" || obj.service_tier === null
+      ? (obj.service_tier as string | null)
+      : undefined;
+
+  return { resolvedModel, serviceTierReturned };
+}
+
+export interface ConsumedStreamResult {
+  text: string;
+  resolvedModel?: string;
+  serviceTierReturned?: string | null;
+  reasoningSummaryDisplayed: boolean;
+}
+
+export async function consumeModelStream(
+  stream: AsyncIterable<CompletionModelStreamEvent>,
+  config: PluginConfig,
+  onProgress: (
+    stage: RewriteProgressStage,
+    reasoningChars: number,
+    outputChars: number,
+    summaryText?: string,
+  ) => Promise<void>,
+): Promise<ConsumedStreamResult> {
+  let reasoningChars = 0;
+  let outputChars = 0;
+  let textBuffer = "";
+  let rawSummaryBuffer = "";
+  let resolvedModel: string | undefined;
+  let serviceTierReturned: string | null | undefined;
+  let reasoningSummaryDisplayed = false;
+  let finalText = "";
+  let sawFinal = false;
+
+  // Consume model.streamCompletion directly instead of streamCompletion()'s accumulator so
+  // third-party gateways that regenerate reasoning item IDs in response.completed do not abort
+  // an otherwise complete stream.
+  for await (const event of stream) {
+    if (event.type === "reasoning_delta") {
+      reasoningChars += event.delta.length;
+      let summaryText: string | undefined;
+
+      if (event.contentType === "summary") {
+        rawSummaryBuffer += event.delta;
+
+        if (shouldDisplayReasoningSummary(config, rawSummaryBuffer)) {
+          summaryText = sanitizeSummarySnippet(rawSummaryBuffer);
+
+          if (summaryText) reasoningSummaryDisplayed = true;
+        }
+      }
+
+      await onProgress("reasoning", reasoningChars, outputChars, summaryText);
+    } else if (event.type === "text_delta") {
+      textBuffer += event.delta;
+      outputChars += event.delta.length;
+      await onProgress("generating", reasoningChars, outputChars);
+    } else if (event.type === "final") {
+      sawFinal = true;
+      const fromFinal = textFromAssistantContent(event.response.choice).trim();
+      finalText = fromFinal || textBuffer.trim();
+      const meta = extractRawResponseMetadata(event.response.rawResponse);
+      resolvedModel = meta.resolvedModel;
+      serviceTierReturned = meta.serviceTierReturned;
+      await onProgress("finalizing", reasoningChars, Math.max(outputChars, finalText.length));
+    } else if (event.type === "error") {
+      throw event.error instanceof Error ? event.error : new Error(String(event.error));
+    }
+  }
+
+  if (!sawFinal) {
+    throw new Error("Streaming response ended before emitting a final result.");
+  }
+
+  return {
+    text: finalText,
+    resolvedModel,
+    serviceTierReturned,
+    reasoningSummaryDisplayed,
+  };
+}
+
+export interface RewritePromptOptions {
+  onProgress?: (event: RewriteProgressEvent) => Promise<void> | void;
 }
 
 async function runCustomCommand(
@@ -154,6 +327,7 @@ async function runCustomCommand(
 export async function rewritePrompt(
   request: RewriteRequest,
   config: PluginConfig,
+  options?: RewritePromptOptions,
 ): Promise<RewriteResponse> {
   const draft = request.draft.trim();
 
@@ -161,6 +335,7 @@ export async function rewritePrompt(
     throw new Error("Draft prompt is empty.");
   }
 
+  const startedAt = Date.now();
   const mode = request.mode ?? config.defaultMode;
   const agent = request.agent ?? "generic";
   const instructions = buildSystemPrompt(mode, agent);
@@ -172,32 +347,96 @@ export async function rewritePrompt(
           maxCharsPerFile: config.maxProjectDocChars,
         });
   const prompt = buildUserPrompt({ ...request, draft, mode, agent }, projectDocs.formatted);
+  const progressStages: RewriteProgressStage[] = [];
+  const notifyProgress = async (
+    stage: RewriteProgressStage,
+    reasoningChars: number,
+    outputChars: number,
+    summaryText?: string,
+  ) => {
+    if (progressStages[progressStages.length - 1] !== stage) {
+      progressStages.push(stage);
+    }
 
-  let improved: string;
+    if (options?.onProgress) {
+      await options.onProgress({
+        stage,
+        elapsedMs: Date.now() - startedAt,
+        model: config.llm.model,
+        reasoningChars,
+        outputChars,
+        ...(summaryText ? { summaryText } : {}),
+      });
+    }
+  };
+
+  let improved = "";
+  let resolvedModel: string | undefined;
+  let serviceTierReturned: string | null | undefined;
+  let effortSent: string | undefined;
+  let effortVia: "controls" | "providerOptions" | "none" = "none";
+  let serviceTierSent: string | undefined;
+  let streamingUsed = false;
+  let reasoningSummaryDisplayed = false;
 
   if (config.llm.provider === "command") {
+    await notifyProgress("connecting", 0, 0);
     improved = await runCustomCommand(
       config.llm.command ?? [],
       instructions,
       prompt,
       config.llm.timeoutMs,
     );
+    await notifyProgress("finalizing", 0, improved.length);
   } else {
     const model = createModelFromConfig(config);
-    const useEffort = config.llm.sendEffortParam === true || supportsReasoningEffort(model);
-    const controls = useEffort ? { reasoningEffort: config.llm.effort } : undefined;
+    const callOptions = buildLlmCallOptions(config, model);
+    effortSent = callOptions.effortSent;
+    effortVia = callOptions.effortVia;
+    serviceTierSent = callOptions.serviceTierSent;
 
-    const result = await generateCompletion({
-      model,
-      instructions,
-      prompt,
-      maxTokens: config.llm.maxTokens,
-      temperature: useEffort ? undefined : config.llm.temperature,
-      controls,
-      abortSignal: AbortSignal.timeout(config.llm.timeoutMs),
-    });
+    await notifyProgress("connecting", 0, 0);
 
-    improved = result.text.trim();
+    if (isStreamingCompletionModel(model)) {
+      streamingUsed = true;
+      const stream = model.streamCompletion(
+        {
+          instructions,
+          chatHistory: [{ role: "user", content: prompt }],
+          documents: [],
+          tools: [],
+          maxTokens: config.llm.maxTokens,
+          temperature: callOptions.temperature,
+          controls: callOptions.controls as Record<string, string> | undefined,
+          providerOptions: callOptions.providerOptions,
+        },
+        {
+          abortSignal: AbortSignal.timeout(config.llm.timeoutMs),
+        },
+      );
+      const consumed = await consumeModelStream(stream, config, notifyProgress);
+      improved = consumed.text;
+      resolvedModel = consumed.resolvedModel;
+      serviceTierReturned = consumed.serviceTierReturned;
+      reasoningSummaryDisplayed = consumed.reasoningSummaryDisplayed;
+    } else {
+      const result = await generateCompletion({
+        model,
+        instructions,
+        prompt,
+        maxTokens: config.llm.maxTokens,
+        temperature: callOptions.temperature,
+        controls: callOptions.controls as Record<string, string> | undefined,
+        providerOptions: callOptions.providerOptions,
+        abortSignal: AbortSignal.timeout(config.llm.timeoutMs),
+      });
+
+      improved = result.text.trim();
+      const meta = extractRawResponseMetadata(result.rawResponse);
+      resolvedModel = meta.resolvedModel;
+      serviceTierReturned = meta.serviceTierReturned;
+      await notifyProgress("finalizing", 0, improved.length);
+    }
   }
 
   if (!improved) {
@@ -216,5 +455,13 @@ export async function rewritePrompt(
     effort: config.llm.effort,
     preservedTokens: checked.tokens,
     restoredTokens: checked.restored,
+    ...(resolvedModel ? { resolvedModel } : {}),
+    ...(effortSent ? { effortSent } : {}),
+    effortVia,
+    ...(serviceTierSent ? { serviceTierSent } : {}),
+    ...(serviceTierReturned !== undefined ? { serviceTierReturned } : {}),
+    streamingUsed,
+    reasoningSummaryDisplayed,
+    progressStages,
   };
 }

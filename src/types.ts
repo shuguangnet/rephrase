@@ -4,7 +4,22 @@ export type RewriteMode = "balanced" | "concise" | "thorough" | "debug" | "plan"
 
 export type LlmProvider = "anthropic" | "openai" | "openai-compatible" | "command";
 
-export type EffortLevel = "low" | "medium" | "high";
+export type EffortLevel = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export type ServiceTier = "auto" | "default" | "flex" | "fast" | "priority";
+
+export type ReasoningSummaryMode = "off" | "auto" | "show";
+
+export type RewriteProgressStage = "connecting" | "reasoning" | "generating" | "finalizing";
+
+export interface RewriteProgressEvent {
+  stage: RewriteProgressStage;
+  elapsedMs: number;
+  model: string;
+  reasoningChars: number;
+  outputChars: number;
+  summaryText?: string;
+}
 
 export interface ProcessInfo {
   pid: number;
@@ -93,6 +108,10 @@ export interface LlmConfig {
   temperature: number;
   timeoutMs: number;
   sendEffortParam?: boolean;
+  serviceTier?: ServiceTier;
+  fast?: boolean;
+  reasoningSummary?: ReasoningSummaryMode;
+  liveComposerProgress?: boolean;
 }
 
 export interface PluginConfig {
@@ -130,4 +149,12 @@ export interface RewriteResponse {
   effort: EffortLevel;
   preservedTokens?: string[];
   restoredTokens?: string[];
+  resolvedModel?: string;
+  effortSent?: string;
+  effortVia?: "controls" | "providerOptions" | "none";
+  serviceTierSent?: string;
+  serviceTierReturned?: string | null;
+  streamingUsed?: boolean;
+  reasoningSummaryDisplayed?: boolean;
+  progressStages?: RewriteProgressStage[];
 }

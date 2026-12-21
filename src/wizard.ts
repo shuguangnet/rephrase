@@ -210,6 +210,8 @@ export async function runSetupWizard(): Promise<void> {
         { value: "low", label: "low", hint: "default · fastest & lowest cost" },
         { value: "medium", label: "medium" },
         { value: "high", label: "high" },
+        { value: "xhigh", label: "xhigh" },
+        { value: "max", label: "max" },
       ],
     }),
   );

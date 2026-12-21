@@ -16,6 +16,7 @@ import {
   resolveCollapsedChips,
   stripDeadImageChips,
 } from "./paste-store.ts";
+import { createProgressReporter } from "./progress.ts";
 import { rexHost } from "./rex.ts";
 import { rewritePrompt } from "./rewrite.ts";
 import { extractCollapsedChips, formatCollapsedChipsGuardError } from "./tokens.ts";
@@ -99,6 +100,9 @@ Flags:
   --text TEXT       Text to inject (inject command)
   --submit          Press Enter after injecting (inject command)
   --no-clear        Do not send clear sequence before injecting
+  --progress        Stream real progress status lines to stderr
+  --progress-file P Write live JSON progress state to file P
+  --live-progress   Update Herdr composer in place during streaming (uses clipboard)
   --force           Overwrite config/mode files, force upgrade, or replace drafts containing collapsed paste/image chips
   --check           Check for a newer release without installing (upgrade)
   --window-ms MS    Double-tap window in ms for 'tap' (default 400)
@@ -363,11 +367,25 @@ async function main(): Promise<void> {
         : draft;
     const reattachImagePaths = resolvedChips.imageChips.map((img) => img.imagePath);
 
+    const liveComposerProgress = Boolean(flags["live-progress"] || config.llm.liveComposerProgress);
     const indicator = await host.startLoadingIndicator({
       snapshot,
       agent,
       originalDraft: restoreDraft,
       reattachImagePaths,
+      liveUpdates: liveComposerProgress,
+    });
+    const progressFile =
+      strFlag(flags, "progress-file") || process.env.REPHRASE_PROGRESS_FILE?.trim() || undefined;
+    const progressReporter = createProgressReporter({
+      writeStderr: Boolean(flags.progress || process.env.REPHRASE_PROGRESS_STDERR === "1"),
+      progressFile,
+      onDisplayText: async (text) => {
+        if (host.id === "rex" || liveComposerProgress) {
+          await indicator.update?.(text);
+        }
+      },
+      minDisplayIntervalMs: host.id === "rex" ? 250 : 900,
     });
 
     try {
@@ -384,6 +402,9 @@ async function main(): Promise<void> {
           })),
         },
         config,
+        {
+          onProgress: (event) => progressReporter.emit(event),
+        },
       );
 
       let finalText = rewritten.improved;
@@ -407,6 +428,7 @@ async function main(): Promise<void> {
 
       appendTextPaste(cacheId, finalText);
 
+      progressReporter.finish("success");
       await indicator.stop("success");
       console.log(
         JSON.stringify(
@@ -423,6 +445,7 @@ async function main(): Promise<void> {
       );
       return;
     } catch (err) {
+      progressReporter.finish("error", err instanceof Error ? err.message : String(err));
       await indicator.stop("error");
       throw err;
     }
@@ -471,16 +494,32 @@ async function main(): Promise<void> {
       request = { draft: raw };
     }
 
-    const result = await rewritePrompt(
-      {
-        ...request,
-        agent: agentFlag ?? request.agent,
-        mode: modeFlag ?? request.mode,
-      },
-      config,
-    );
-    console.log(JSON.stringify(result, null, 2));
-    return;
+    const progressFile =
+      strFlag(flags, "progress-file") || process.env.REPHRASE_PROGRESS_FILE?.trim() || undefined;
+    const progressReporter = createProgressReporter({
+      writeStderr: Boolean(flags.progress || process.env.REPHRASE_PROGRESS_STDERR === "1"),
+      progressFile,
+    });
+
+    try {
+      const result = await rewritePrompt(
+        {
+          ...request,
+          agent: agentFlag ?? request.agent,
+          mode: modeFlag ?? request.mode,
+        },
+        config,
+        {
+          onProgress: (event) => progressReporter.emit(event),
+        },
+      );
+      progressReporter.finish("success");
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    } catch (err) {
+      progressReporter.finish("error", err instanceof Error ? err.message : String(err));
+      throw err;
+    }
   }
 
   if (command === "improve") {
@@ -506,18 +545,34 @@ async function main(): Promise<void> {
       throw new Error("No draft prompt detected. Pass --draft TEXT or type a prompt first.");
     }
 
-    const result = await rewritePrompt(
-      {
-        draft,
-        context,
-        agent,
-        pwd,
-        mode: modeFlag,
-      },
-      config,
-    );
-    console.log(JSON.stringify(result, null, 2));
-    return;
+    const progressFile =
+      strFlag(flags, "progress-file") || process.env.REPHRASE_PROGRESS_FILE?.trim() || undefined;
+    const progressReporter = createProgressReporter({
+      writeStderr: Boolean(flags.progress || process.env.REPHRASE_PROGRESS_STDERR === "1"),
+      progressFile,
+    });
+
+    try {
+      const result = await rewritePrompt(
+        {
+          draft,
+          context,
+          agent,
+          pwd,
+          mode: modeFlag,
+        },
+        config,
+        {
+          onProgress: (event) => progressReporter.emit(event),
+        },
+      );
+      progressReporter.finish("success");
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    } catch (err) {
+      progressReporter.finish("error", err instanceof Error ? err.message : String(err));
+      throw err;
+    }
   }
 
   if (command === "inject") {

@@ -1,7 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { EffortLevel, LlmProvider, PluginConfig, RewriteMode } from "./types.ts";
+import type {
+  EffortLevel,
+  LlmProvider,
+  PluginConfig,
+  ReasoningSummaryMode,
+  RewriteMode,
+  ServiceTier,
+} from "./types.ts";
 
 export const DEFAULT_CONFIG: PluginConfig = {
   llm: {
@@ -45,7 +52,19 @@ const VALID_PROVIDERS = new Set<LlmProvider>([
   "command",
 ]);
 
-const VALID_EFFORTS = new Set<EffortLevel>(["low", "medium", "high"]);
+const VALID_EFFORTS = new Set<EffortLevel>([
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+
+const VALID_SERVICE_TIERS = new Set<ServiceTier>(["auto", "default", "flex", "fast", "priority"]);
+
+const VALID_REASONING_SUMMARY_MODES = new Set<ReasoningSummaryMode>(["off", "auto", "show"]);
 
 const SAFE_MODE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
@@ -139,6 +158,32 @@ export function loadConfig(): PluginConfig {
     fileConfig.llm?.baseUrl ||
     PROVIDER_DEFAULT_URL[provider];
 
+  const rawServiceTier = (
+    process.env.REPHRASE_SERVICE_TIER?.trim() || fileConfig.llm?.serviceTier
+  ) as ServiceTier | undefined;
+
+  const serviceTier: ServiceTier | undefined =
+    rawServiceTier && VALID_SERVICE_TIERS.has(rawServiceTier) ? rawServiceTier : undefined;
+
+  const envFast = process.env.REPHRASE_FAST?.trim().toLowerCase();
+  const fast: boolean | undefined =
+    envFast === "1" || envFast === "true" || envFast === "yes"
+      ? true
+      : envFast === "0" || envFast === "false" || envFast === "no"
+        ? false
+        : fileConfig.llm?.fast;
+
+  const rawReasoningSummary = (
+    process.env.REPHRASE_REASONING_SUMMARY?.trim() || fileConfig.llm?.reasoningSummary
+  ) as ReasoningSummaryMode | undefined;
+
+  const reasoningSummary: ReasoningSummaryMode =
+    rawReasoningSummary && VALID_REASONING_SUMMARY_MODES.has(rawReasoningSummary)
+      ? rawReasoningSummary
+      : "auto";
+
+  const liveComposerProgress = fileConfig.llm?.liveComposerProgress ?? false;
+
   const keybind =
     process.env.REPHRASE_KEYBIND?.trim() ?? fileConfig.keybind?.trim() ?? DEFAULT_CONFIG.keybind;
 
@@ -155,6 +200,10 @@ export function loadConfig(): PluginConfig {
       temperature: fileConfig.llm?.temperature ?? DEFAULT_CONFIG.llm.temperature,
       timeoutMs: fileConfig.llm?.timeoutMs ?? DEFAULT_CONFIG.llm.timeoutMs,
       sendEffortParam: fileConfig.llm?.sendEffortParam ?? DEFAULT_CONFIG.llm.sendEffortParam,
+      ...(serviceTier ? { serviceTier } : {}),
+      ...(fast !== undefined ? { fast } : {}),
+      reasoningSummary,
+      ...(liveComposerProgress ? { liveComposerProgress } : {}),
     },
     defaultMode,
     keybind,

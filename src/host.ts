@@ -15,6 +15,7 @@ export interface HostWriteResult {
 }
 
 export interface LoadingIndicator {
+  update?(text: string): Promise<void>;
   stop(outcome?: "success" | "error"): Promise<void>;
 }
 
@@ -26,6 +27,7 @@ export interface TerminalHost {
     agent: AgentId;
     originalDraft: string;
     reattachImagePaths?: string[];
+    liveUpdates?: boolean;
   }): Promise<LoadingIndicator>;
   writeText(options: {
     snapshot: TerminalSnapshot;
@@ -47,6 +49,7 @@ export async function createLoadingIndicator(options: {
   scope: string;
   originalDraft: string;
   write: (text: string) => Promise<void>;
+  update?: (text: string) => Promise<void>;
 }): Promise<LoadingIndicator> {
   let stopped = false;
 
@@ -59,6 +62,18 @@ export async function createLoadingIndicator(options: {
   }
 
   return {
+    async update(text: string) {
+      if (stopped || !options.update) return;
+
+      try {
+        await options.update(text);
+      } catch (err) {
+        debugLog(options.scope, "Failed to update loading indicator", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
     async stop(outcome?: "success" | "error") {
       if (stopped) return;
 

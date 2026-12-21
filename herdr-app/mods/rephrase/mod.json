@@ -1,0 +1,19 @@
+{
+  "place": "none",
+  "title": "Rephrase",
+  "overlay": {
+    "kind": "popup",
+    "width": 1,
+    "height": 1,
+    "frame": "none"
+  },
+  "palette": [
+    {
+      "title": "Rephrase Prompt",
+      "command": "mod.open",
+      "args": { "name": "rephrase" },
+      "group": "Agent",
+      "words": "rephrase rewrite prompt improve"
+    }
+  ]
+}

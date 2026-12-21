@@ -8,8 +8,8 @@ Powered by **`@anvia/core`**, **`@anvia/anthropic`**, and **`@anvia/openai`**.
 
 - **Terminal hosts:** supports **Rex** and **Herdr** (auto-detected, or override with `--host rex|herdr`)
 - **Customizable modes:** override built-in modes or add new ones in `~/.config/rephrase/modes/<mode>.md`
-- **Agent adapters:** `claude`, `codex`, `agy`, `pi`, `opencode`, plus `generic` fallback
-- **Token preservation:** keeps `@mentions`, `[Image #1]` / `[Pasted ...]` chips, and leading `/commands` verbatim
+- **Agent adapters:** `claude`, `codex`, `agy`, `omp`, `pi`, `opencode`, plus `generic` fallback
+- **Token & collapsed paste preservation:** keeps `@mentions` and leading `/commands` verbatim; caches pasted long texts/images via `rephrase paste-record` and losslessly hydrates collapsed chips (`[Pasted text #1 +20 lines]`, `[Image #1]`) during rewrite (or refuses destructive replacement when uncached)
 - **Project context:** automatically loads `AGENTS.md` and `README.md` from the nearest repo root
 - **Inline loading indicator:** shows `⏳ Improving...` in the composer while running (restores original draft on error)
 - **Configurable LLM backend:** defaults to **Anthropic `claude-haiku-4-5`**, effort **`low`**, mode **`balanced`**
@@ -45,7 +45,7 @@ rex config check && rex config reload
 ```
 
 Default keybind in Rex: **`Option + Space`** (`alt+space`).
-For Herdr, the plugin manifest is provided in [`herdr-plugin.toml`](./herdr-plugin.toml) (`rephrase run --host herdr`), and `rephrase run` automatically detects Herdr when run inside a Herdr pane.
+For **Herdr.app** (`herdr-app` + `hc`), see [`herdr-app/README.md`](./herdr-app/README.md) for the native keybind + paste-caching mod integration (supporting `Cmd + Shift + I` rewrite and lossless collapsed paste/image hydration). A manifest is also provided in [`herdr-plugin.toml`](./herdr-plugin.toml).
 For double-tap Option (`⌥⌥`) on macOS via Karabiner-Elements or Hammerspoon, trigger:
 
 ```bash
@@ -69,6 +69,7 @@ rephrase inspect             # inspects focused Rex pane & extracts draft
 rephrase improve --mode plan # extracts and rewrites draft prompt
 rephrase rewrite             # rewrites draft or JSON from stdin
 rephrase inject --text "..." # safely replaces prompt in focused Rex pane
+rephrase paste-record        # records current clipboard text/image for a terminal pane
 rephrase adapters            # lists supported adapters
 rephrase modes [init]        # lists modes or seeds ~/.config/rephrase/modes/*.md
 rephrase config [init]       # shows resolved config or writes defaults

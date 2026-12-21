@@ -1,5 +1,7 @@
 # rephrase
 
+English | [简体中文](./README.zh-CN.md)
+
 Rex and Herdr plugin + Bun TypeScript CLI that detects terminal coding agent input and rewrites it into a structured prompt.
 
 Powered by **`@anvia/core`**, **`@anvia/anthropic`**, and **`@anvia/openai`**.

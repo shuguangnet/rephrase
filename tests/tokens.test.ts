@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { ensurePreservedTokens, extractPreservedTokens } from "../src/tokens.ts";
+import {
+  ensurePreservedTokens,
+  extractCollapsedChips,
+  extractPreservedTokens,
+  formatCollapsedChipsGuardError,
+} from "../src/tokens.ts";
 
 describe("preserved tokens", () => {
   test("extracts @mentions, image/pasted chips, and leading slash command", () => {
@@ -33,5 +38,20 @@ describe("preserved tokens", () => {
 
     expect(result.text).toBe(improved);
     expect(result.restored).toEqual([]);
+  });
+
+  test("extracts collapsed paste/image chips without matching normal brackets", () => {
+    const draft =
+      "同事的周报：[Pasted text #1 +20 lines]\n我的周报材料：[Pasted text #2 +35 lines]\n截图：[Image #1]\n[目标] 请整理 @docs/weekly.md";
+    const chips = extractCollapsedChips(draft);
+
+    expect(chips).toEqual([
+      "[Pasted text #1 +20 lines]",
+      "[Pasted text #2 +35 lines]",
+      "[Image #1]",
+    ]);
+    expect(formatCollapsedChipsGuardError(chips)).toContain("[Pasted text #1 +20 lines]");
+    expect(formatCollapsedChipsGuardError(chips)).toContain("--force");
+    expect(extractCollapsedChips("请整理 [目标] 和 [TODO] 文档 @README.md")).toEqual([]);
   });
 });

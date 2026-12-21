@@ -10,6 +10,7 @@ import { installRexPlugin } from "./install.ts";
 import { getModesDir, initDefaultModeFiles, listModes } from "./modes.ts";
 import { rexHost } from "./rex.ts";
 import { rewritePrompt } from "./rewrite.ts";
+import { extractCollapsedChips, formatCollapsedChipsGuardError } from "./tokens.ts";
 import type { AgentId, PluginConfig, RewriteMode } from "./types.ts";
 import { upgradeSelf } from "./upgrade.ts";
 import { VERSION } from "./version.ts";
@@ -89,7 +90,7 @@ Flags:
   --text TEXT       Text to inject (inject command)
   --submit          Press Enter after injecting (inject command)
   --no-clear        Do not send clear sequence before injecting
-  --force           Overwrite existing config/mode files (config init, modes init) or force upgrade
+  --force           Overwrite config/mode files, force upgrade, or replace drafts containing collapsed paste/image chips
   --check           Check for a newer release without installing (upgrade)
   --window-ms MS    Double-tap window in ms for 'tap' (default 400)
   --version, -v     Print current version
@@ -278,6 +279,8 @@ async function main(): Promise<void> {
 
       if (flags["no-clear"]) runArgs.push("--no-clear");
 
+      if (flags.force) runArgs.push("--force");
+
       if (flags.submit) runArgs.push("--submit");
 
       const child = Bun.spawn(runArgs, {
@@ -306,6 +309,12 @@ async function main(): Promise<void> {
 
     if (!draft.trim()) {
       throw new Error("No draft prompt detected.");
+    }
+
+    const collapsedChips = extractCollapsedChips(draft);
+
+    if (collapsedChips.length > 0 && !flags.force && !flags["no-clear"]) {
+      throw new Error(formatCollapsedChipsGuardError(collapsedChips));
     }
 
     const indicator = await host.startLoadingIndicator({
@@ -356,6 +365,7 @@ async function main(): Promise<void> {
           title: snapshot.title,
           programStatus: snapshot.programStatus,
           echo: snapshot.inputMode?.echo ?? true,
+          collapsedChips: extractCollapsedChips(extracted.draft),
           ...extracted,
         },
         null,

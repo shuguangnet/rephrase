@@ -6,6 +6,7 @@ import {
   createLoadingIndicator,
 } from "./host.ts";
 import { debugLog } from "./log.ts";
+import { writeImageToClipboard } from "./paste-store.ts";
 import { runProcess } from "./process.ts";
 import type { AgentId, TerminalSnapshot } from "./types.ts";
 
@@ -258,15 +259,30 @@ export async function writeHerdrText(options: {
   agent?: AgentId;
   clear?: boolean;
   clearLineCount?: number;
+  reattachImagePaths?: string[];
   submit?: boolean;
 }): Promise<HostWriteResult> {
   if (options.clear !== false) {
-    await runHc(["keys", options.paneId, ...getHerdrClearKeys(options.agent, options.clearLineCount)]);
+    await runHc([
+      "keys",
+      options.paneId,
+      ...getHerdrClearKeys(options.agent, options.clearLineCount),
+    ]);
   }
 
   const [clipBin, clipArgs] = resolveClipboardCommand();
   await runCmd(clipBin, clipArgs, options.text, resolveClipboardEnv());
   await runHerdrApp(["do", "terminal.paste"]);
+
+  if (options.reattachImagePaths && options.reattachImagePaths.length > 0) {
+    for (const imagePath of options.reattachImagePaths) {
+      await Bun.sleep(150);
+      await writeImageToClipboard(imagePath);
+      await runHerdrApp(["do", "terminal.paste_image"]).catch(() =>
+        runHerdrApp(["do", "terminal.paste"]),
+      );
+    }
+  }
 
   if (options.submit) {
     await runHc(["keys", options.paneId, "enter"]);
@@ -283,6 +299,7 @@ export async function startHerdrLoadingIndicator(options: {
   paneId: string;
   agent?: AgentId;
   originalDraft: string;
+  reattachImagePaths?: string[];
 }): Promise<LoadingIndicator> {
   const originalLines = options.originalDraft.split("\n").length;
   let clearedOriginal = false;
@@ -291,7 +308,8 @@ export async function startHerdrLoadingIndicator(options: {
     scope: "herdr",
     originalDraft: options.originalDraft,
     write: async (text) => {
-      const clearLineCount = clearedOriginal ? 1 : originalLines;
+      const isRestore = clearedOriginal;
+      const clearLineCount = isRestore ? 1 : originalLines;
       clearedOriginal = true;
       await writeHerdrText({
         paneId: options.paneId,
@@ -299,6 +317,7 @@ export async function startHerdrLoadingIndicator(options: {
         agent: options.agent,
         clear: true,
         clearLineCount,
+        reattachImagePaths: isRestore ? options.reattachImagePaths : undefined,
         submit: false,
       });
     },
@@ -308,18 +327,20 @@ export async function startHerdrLoadingIndicator(options: {
 export const herdrHost: TerminalHost = {
   id: "herdr",
   captureSnapshot: (target) => captureHerdrSnapshot(target?.blockId),
-  startLoadingIndicator: ({ snapshot, agent, originalDraft }) =>
+  startLoadingIndicator: ({ snapshot, agent, originalDraft, reattachImagePaths }) =>
     startHerdrLoadingIndicator({
       paneId: snapshot.blockId!,
       agent,
       originalDraft,
+      reattachImagePaths,
     }),
-  writeText: ({ snapshot, text, agent, clear, submit }) =>
+  writeText: ({ snapshot, text, agent, clear, reattachImagePaths, submit }) =>
     writeHerdrText({
       paneId: snapshot.blockId!,
       text,
       agent,
       clear,
+      reattachImagePaths,
       submit,
     }),
 };

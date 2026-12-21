@@ -25,6 +25,7 @@ export function buildSystemPrompt(mode: RewriteMode, agent: AgentId): string {
     "Rules:",
     "- Preserve every literal file path, symbol name, CLI command, error message, branch name, and URL verbatim.",
     "- Preserve every @mention token (e.g. @src/app.ts, @dir/) and every pasted file/image/text chip (e.g. [Image #1], [Pasted text #1 +12 lines], [File ...]) and any leading /command verbatim.",
+    "- If expanded content for collapsed paste chips is provided below, read those full materials to craft an accurate, context-aware prompt, and keep each chip token verbatim as a slot placeholder (do NOT copy, summarize away, or drop the chip token — the full original text will be re-inserted in place of each chip automatically).",
     "- Do NOT invent facts, file paths, or requirements that are not supported by the draft or terminal context.",
     "- Output ONLY the rewritten prompt text with no preamble, markdown code fence wrapper, or commentary.",
     "- Keep sections compact using plain markdown headings or bold labels only when helpful (e.g. Goal, Context, Constraints, Done When).",
@@ -50,6 +51,31 @@ export function buildUserPrompt(request: RewriteRequest, projectDocsFormatted?: 
 
   if (preserved.length > 0) {
     parts.push(`Tokens to preserve verbatim:\n${preserved.join(" ")}`);
+  }
+
+  if (request.expandedMaterials && request.expandedMaterials.length > 0) {
+    const maxPerItem = 6000;
+    const maxTotal = 12000;
+    let used = 0;
+    const blocks: string[] = [];
+
+    for (const item of request.expandedMaterials) {
+      if (used >= maxTotal) break;
+
+      const budget = Math.min(maxPerItem, maxTotal - used);
+      const snippet =
+        item.text.length > budget
+          ? `${item.text.slice(0, budget)}\n... [truncated for rewrite context; full original will be re-inserted]`
+          : item.text;
+      used += snippet.length;
+      blocks.push(`--- ${item.token} ---\n${snippet}`);
+    }
+
+    if (blocks.length > 0) {
+      parts.push(
+        `Expanded content behind collapsed paste chips (use for full context, keep each chip token verbatim in your rewritten prompt):\n${blocks.join("\n\n")}`,
+      );
+    }
   }
 
   parts.push(`User draft prompt:\n${request.draft.trim()}`);

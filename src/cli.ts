@@ -8,6 +8,14 @@ import { herdrHost } from "./herdr.ts";
 import { type HostId, type HostTarget, type TerminalHost, isPasswordPrompt } from "./host.ts";
 import { installRexPlugin } from "./install.ts";
 import { getModesDir, initDefaultModeFiles, listModes } from "./modes.ts";
+import {
+  appendTextPaste,
+  hydrateCollapsedTextChips,
+  loadPasteHistory,
+  recordClipboardPaste,
+  resolveCollapsedChips,
+  stripDeadImageChips,
+} from "./paste-store.ts";
 import { rexHost } from "./rex.ts";
 import { rewritePrompt } from "./rewrite.ts";
 import { extractCollapsedChips, formatCollapsedChipsGuardError } from "./tokens.ts";
@@ -74,6 +82,7 @@ Usage:
   rephrase improve [flags]         Extract (or take --draft) and rewrite prompt
   rephrase rewrite [flags]         Rewrite draft/JSON read from stdin
   rephrase inject [flags]          Safely replace prompt in terminal pane
+  rephrase paste-record [flags]    Record current clipboard text/image for a terminal pane
   rephrase adapters                List supported agent adapters
   rephrase modes [init]            List rewrite modes or seed ~/.config/rephrase/modes/*.md
   rephrase config [init]           Print resolved config or write defaults
@@ -299,6 +308,29 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === "paste-record") {
+    const paneId = blockId || process.env.HC_TERMINAL_ID || (await host.captureSnapshot(target)).blockId || "default";
+    const entry = await recordClipboardPaste(paneId);
+    console.log(
+      JSON.stringify(
+        entry
+          ? {
+              recorded: true,
+              blockId: paneId,
+              id: entry.id,
+              kind: entry.kind,
+              ...(entry.kind === "text"
+                ? { lineCount: entry.lineCount, charCount: entry.charCount }
+                : { imagePath: entry.imagePath }),
+            }
+          : { recorded: false, blockId: paneId },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
   if (command === "run") {
     const config = loadConfig();
     const { snapshot, extracted } = await captureAndExtract(host, target, config, agentFlag, {
@@ -312,15 +344,30 @@ async function main(): Promise<void> {
     }
 
     const collapsedChips = extractCollapsedChips(draft);
+    const cacheId = snapshot.blockId || blockId || "default";
+    const resolvedChips =
+      collapsedChips.length > 0
+        ? resolveCollapsedChips(draft, loadPasteHistory(cacheId))
+        : { textChips: [], imageChips: [], unresolvedChips: [] };
 
-    if (collapsedChips.length > 0 && !flags.force && !flags["no-clear"]) {
-      throw new Error(formatCollapsedChipsGuardError(collapsedChips));
+    if (resolvedChips.unresolvedChips.length > 0 && !flags.force && !flags["no-clear"]) {
+      throw new Error(formatCollapsedChipsGuardError(resolvedChips.unresolvedChips));
     }
+
+    const restoreDraft =
+      resolvedChips.textChips.length > 0 || resolvedChips.imageChips.length > 0
+        ? stripDeadImageChips(
+            hydrateCollapsedTextChips(draft, resolvedChips.textChips),
+            resolvedChips.imageChips,
+          )
+        : draft;
+    const reattachImagePaths = resolvedChips.imageChips.map((img) => img.imagePath);
 
     const indicator = await host.startLoadingIndicator({
       snapshot,
       agent,
-      originalDraft: draft,
+      originalDraft: restoreDraft,
+      reattachImagePaths,
     });
 
     try {
@@ -331,20 +378,49 @@ async function main(): Promise<void> {
           agent,
           pwd: snapshot.pwd,
           mode: modeFlag,
+          expandedMaterials: resolvedChips.textChips.map((chip) => ({
+            token: chip.token,
+            text: chip.text,
+          })),
         },
         config,
       );
 
+      let finalText = rewritten.improved;
+
+      if (resolvedChips.textChips.length > 0) {
+        finalText = hydrateCollapsedTextChips(finalText, resolvedChips.textChips);
+      }
+
+      if (resolvedChips.imageChips.length > 0) {
+        finalText = stripDeadImageChips(finalText, resolvedChips.imageChips);
+      }
+
       const injected = await host.writeText({
         snapshot,
-        text: rewritten.improved,
+        text: finalText,
         agent,
         clear: !flags["no-clear"],
+        reattachImagePaths,
         submit: Boolean(flags.submit),
       });
 
+      appendTextPaste(cacheId, finalText);
+
       await indicator.stop("success");
-      console.log(JSON.stringify({ host: host.id, ...rewritten, ...injected }, null, 2));
+      console.log(
+        JSON.stringify(
+          {
+            host: host.id,
+            ...rewritten,
+            hydratedTextChips: resolvedChips.textChips.map((c) => c.token),
+            reattachedImages: reattachImagePaths,
+            ...injected,
+          },
+          null,
+          2,
+        ),
+      );
       return;
     } catch (err) {
       await indicator.stop("error");

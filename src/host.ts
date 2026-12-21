@@ -25,12 +25,14 @@ export interface TerminalHost {
     snapshot: TerminalSnapshot;
     agent: AgentId;
     originalDraft: string;
+    reattachImagePaths?: string[];
   }): Promise<LoadingIndicator>;
   writeText(options: {
     snapshot: TerminalSnapshot;
     text: string;
     agent: AgentId;
     clear?: boolean;
+    reattachImagePaths?: string[];
     submit?: boolean;
   }): Promise<HostWriteResult>;
 }

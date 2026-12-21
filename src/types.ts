@@ -106,12 +106,18 @@ export interface PluginConfig {
   maxProjectDocChars?: number;
 }
 
+export interface ExpandedPasteMaterial {
+  token: string;
+  text: string;
+}
+
 export interface RewriteRequest {
   draft: string;
   context?: string;
   agent?: AgentId;
   pwd?: string;
   mode?: RewriteMode;
+  expandedMaterials?: ExpandedPasteMaterial[];
 }
 
 export interface RewriteResponse {

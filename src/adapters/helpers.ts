@@ -58,7 +58,7 @@ export function isDividerLine(line: string): boolean {
 }
 
 const STATUS_FOOTER_PATTERNS = [
-  /^\s*[╭╰]/,
+  /^\s*[╭╰][─━]\s*(?:●|CTX\b|QUOTA\b|◆|✦)/,
   /●\s*(?:READY|WORKING|BUSY|IDLE|就绪|运行中|空闲)(?=$|[\s·│◆])/,
   /\bCTX\s*[·.█░]/,
   /\bQUOTA\s*[▇▆▅▄▃▂▁]/,
@@ -70,6 +70,7 @@ const STATUS_FOOTER_PATTERNS = [
   /^\s*📁\s+.*⎇/,
   /[█░]{4,}\s+\d+(?:\.\d+)?%/,
   /^\s*🔌\s*MCP:/,
+  /^\s*π\s*>\s*◉/,
 ];
 
 export function isStatusFooterLine(line: string): boolean {
@@ -137,6 +138,8 @@ export function isPlaceholderText(text: string): boolean {
     "help for shortcuts",
     "what should we build",
     "describe a task",
+    "update available",
+    "package updates available",
   ];
   return known.some((prefix) => t.startsWith(prefix));
 }

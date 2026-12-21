@@ -1,4 +1,4 @@
-export type AgentId = "claude" | "codex" | "agy" | "pi" | "opencode" | "generic";
+export type AgentId = "claude" | "codex" | "agy" | "pi" | "omp" | "opencode" | "generic";
 
 export type RewriteMode = "balanced" | "concise" | "thorough" | "debug" | "plan" | (string & {});
 

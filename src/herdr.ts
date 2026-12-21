@@ -46,6 +46,16 @@ export function mapProgramToAgent(name: string | undefined): AgentId | undefined
   if (lower.includes("antigravity") || lower === "agy") return "agy";
 
   if (
+    lower === "omp" ||
+    /(^|[/\s-])omp(\s|$)/.test(lower) ||
+    lower.includes("@oh-my-pi") ||
+    lower.includes("oh-my-pi") ||
+    /^π\s*>/.test(lower)
+  ) {
+    return "omp";
+  }
+
+  if (
     lower === "pi" ||
     lower.includes("pi-coding") ||
     lower.startsWith("π ") ||

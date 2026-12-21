@@ -202,6 +202,65 @@ describe("agent detection and extraction", () => {
     const snap = makeSnapshot("pi", screen);
     expect(extractDraft(snap).draft).toBe("");
   });
+
+  test("omp adapter detects and extracts draft from default band composer", () => {
+    const screen = [
+      "────────────────────────────────────────────────────────────",
+      " Update Available",
+      " New version 19.8.4 is available. Run: omp update",
+      "────────────────────────────────────────────────────────────",
+      "",
+      " π > ◉ Kimi K3.1 Pro · terminus > 📁 ~/project/app > ⑂ main > $0.26 ▶──────6%──────────1M─",
+      "╰─ 排查审批回调为什么没有触发",
+      "   并且补充回归测试",
+    ].join("\n");
+
+    const snap = makeSnapshot("omp", screen, {
+      title: "π > 💭 OMP: 排查任务",
+    });
+    expect(detectAgent(snap).adapter.id).toBe("omp");
+
+    const extracted = extractDraft(snap);
+    expect(extracted.agent).toBe("omp");
+    expect(extracted.draft).toBe("排查审批回调为什么没有触发\n并且补充回归测试");
+  });
+
+  test("omp adapter returns empty draft on empty band composer even with Update Available banner above", () => {
+    const screen = [
+      "────────────────────────────────────────────────────────────",
+      " Update Available",
+      " New version 19.8.4 is available. Run: omp update",
+      "────────────────────────────────────────────────────────────",
+      "",
+      " π > ◉ Kimi K3.1 Pro · terminus > 📁 ~/project/app > ⑂ main > $0.26 ▶──────6%──────────1M─",
+      "╰─",
+    ].join("\n");
+
+    const snap = makeSnapshot("omp", screen, {
+      title: "π > 💭 OMP: 强制 omp 中文思考链",
+    });
+    expect(detectAgent(snap).adapter.id).toBe("omp");
+    expect(extractDraft(snap).draft).toBe("");
+  });
+
+  test("omp adapter extracts draft from compact box and rail composers", () => {
+    const compactBox = [
+      "╭── ◉ Kimi K3.1 Pro ──────────────────╮",
+      "│ 修复订单导出金额精度问题            │",
+      "╰─ 同步更新单测 ──────────────────────╯",
+    ].join("\n");
+
+    expect(extractDraft(makeSnapshot("omp", compactBox)).draft).toBe(
+      "修复订单导出金额精度问题\n同步更新单测",
+    );
+
+    const rail = [
+      "Done.",
+      "▎ 给库存管理增加型号复制按钮",
+    ].join("\n");
+
+    expect(extractDraft(makeSnapshot("omp", rail)).draft).toBe("给库存管理增加型号复制按钮");
+  });
 });
 
 describe("formatInjectionPayload", () => {

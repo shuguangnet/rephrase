@@ -9,6 +9,7 @@ import { agyAdapter } from "./agy.ts";
 import { claudeAdapter } from "./claude.ts";
 import { codexAdapter } from "./codex.ts";
 import { genericAdapter } from "./generic.ts";
+import { ompAdapter } from "./omp.ts";
 import { opencodeAdapter } from "./opencode.ts";
 import { piAdapter } from "./pi.ts";
 
@@ -16,6 +17,7 @@ export const AGENT_ADAPTERS: readonly AgentAdapter[] = [
   claudeAdapter,
   codexAdapter,
   agyAdapter,
+  ompAdapter,
   piAdapter,
   opencodeAdapter,
 ];
@@ -24,6 +26,7 @@ const ADAPTER_MAP = new Map<AgentId, AgentAdapter>([
   ["claude", claudeAdapter],
   ["codex", codexAdapter],
   ["agy", agyAdapter],
+  ["omp", ompAdapter],
   ["pi", piAdapter],
   ["opencode", opencodeAdapter],
   ["generic", genericAdapter],

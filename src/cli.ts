@@ -83,7 +83,7 @@ Flags:
   --block ID        Target Rex block ID or Herdr pane ID (defaults to focused)
   --session ID      Target Rex session ID
   --host HOST       Terminal host override (rex|herdr, auto-detected by default)
-  --agent ID        Override agent adapter (claude|codex|agy|pi|opencode|generic)
+  --agent ID        Override agent adapter (claude|codex|agy|omp|pi|opencode|generic)
   --mode MODE       Rewrite mode (balanced|concise|thorough|debug|plan)
   --draft TEXT      Explicit draft text instead of screen extraction
   --text TEXT       Text to inject (inject command)

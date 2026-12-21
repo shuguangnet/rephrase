@@ -47,6 +47,27 @@ describe("herdr terminal info parsing", () => {
     expect(mapProgramToAgent("π - fix bug - repo")).toBe("pi");
     expect(mapProgramToAgent("codex")).toBe("codex");
   });
+
+  test("detects omp agent before pi from status.app, argv, and π > title", () => {
+    const parsed = parseHerdrTerminalInfo(
+      JSON.stringify({
+        argv: ["/bin/zsh", "-l"],
+        cwd: "/Users/test/repo",
+        foreground: {
+          argv: ["/Users/test/.local/bin/omp", "--restore", "session.jsonl"],
+          cwd: "/Users/test/repo",
+          name: "omp",
+          pid: 2063,
+        },
+        status: { app: "omp", state: "idle" },
+        title: "π > 💭 OMP: 强制 omp 中文思考链",
+      }),
+    );
+    expect(parsed.detectedAgent).toBe("omp");
+    expect(parsed.programStatus).toBe("idle");
+    expect(mapProgramToAgent("π > 💭 OMP: 强制 omp 中文思考链")).toBe("omp");
+    expect(mapProgramToAgent("/Users/test/.bun/bin/omp")).toBe("omp");
+  });
 });
 
 describe("resolveClipboardEnv", () => {

@@ -17,8 +17,13 @@ function resolveBinary(envVar: string, name: string): string {
   return Bun.which(name) ?? name;
 }
 
-function runCmd(bin: string, args: string[], stdinText?: string): Promise<string> {
-  return runProcess([bin, ...args], { stdinText });
+function runCmd(
+  bin: string,
+  args: string[],
+  stdinText?: string,
+  env?: Record<string, string | undefined>,
+): Promise<string> {
+  return runProcess([bin, ...args], { stdinText, env });
 }
 
 function runHc(args: string[]): Promise<string> {
@@ -29,10 +34,10 @@ function runHerdrApp(args: string[]): Promise<string> {
   return runCmd(resolveBinary("HERDR_APP_BIN", "herdr-app"), args);
 }
 
-function mapProgramToAgent(name: string | undefined): AgentId | undefined {
+export function mapProgramToAgent(name: string | undefined): AgentId | undefined {
   if (!name) return undefined;
 
-  const lower = name.toLowerCase();
+  const lower = name.trim().toLowerCase();
 
   if (lower.includes("claude")) return "claude";
 
@@ -40,11 +45,94 @@ function mapProgramToAgent(name: string | undefined): AgentId | undefined {
 
   if (lower.includes("antigravity") || lower === "agy") return "agy";
 
-  if (lower === "pi" || lower.includes("pi-coding")) return "pi";
+  if (
+    lower === "pi" ||
+    lower.includes("pi-coding") ||
+    lower.startsWith("π ") ||
+    lower.startsWith("π-")
+  ) {
+    return "pi";
+  }
 
   if (lower.includes("opencode")) return "opencode";
 
   return undefined;
+}
+
+interface HerdrTerminalInfoJson {
+  cwd?: string;
+  title?: string;
+  program?: string;
+  status?: string | { app?: string; state?: string } | null;
+  command?: string[];
+  argv?: string[];
+  foreground?: {
+    pid?: number;
+    name?: string;
+    argv?: string[];
+    cwd?: string;
+  } | null;
+}
+
+export interface ParsedHerdrTerminalInfo {
+  pwd?: string;
+  title?: string;
+  detectedAgent?: AgentId;
+  foregroundPid: number;
+  foregroundArgv0?: string;
+  programStatus: string | null;
+}
+
+export function parseHerdrTerminalInfo(infoRaw: string): ParsedHerdrTerminalInfo {
+  const info = JSON.parse(infoRaw) as HerdrTerminalInfoJson;
+  const statusObj = info.status && typeof info.status === "object" ? info.status : null;
+  const programStatus =
+    typeof info.status === "string" ? info.status : (statusObj?.state ?? null);
+
+  const candidates = [
+    statusObj?.app,
+    info.foreground?.name,
+    info.foreground?.argv?.[0],
+    info.program,
+    info.command?.[0],
+    info.argv?.[0],
+    info.title,
+  ];
+
+  let detectedAgent: AgentId | undefined;
+
+  for (const candidate of candidates) {
+    detectedAgent = mapProgramToAgent(candidate);
+
+    if (detectedAgent) break;
+  }
+
+  return {
+    pwd: info.foreground?.cwd ?? info.cwd,
+    title: info.title,
+    detectedAgent,
+    foregroundPid: info.foreground?.pid ?? 0,
+    foregroundArgv0: info.foreground?.argv?.[0],
+    programStatus,
+  };
+}
+
+export function resolveClipboardEnv(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string | undefined> | undefined {
+  if (platform !== "darwin") return undefined;
+
+  const localeValues = [env.LC_ALL, env.LC_CTYPE, env.LANG].filter(Boolean) as string[];
+  const hasUtf8 = localeValues.some((value) => /utf-?8/i.test(value));
+
+  if (hasUtf8) return undefined;
+
+  return {
+    ...env,
+    LANG: env.LANG?.trim() || "en_US.UTF-8",
+    LC_CTYPE: "UTF-8",
+  };
 }
 
 export async function resolveHerdrPaneId(explicit?: string): Promise<string> {
@@ -78,23 +166,20 @@ export async function captureHerdrSnapshot(explicitTerminalId?: string): Promise
 
   let pwd: string | undefined;
   let title: string | undefined;
-  let program: string | undefined;
+  let detectedKind: AgentId | undefined;
+  let foregroundPid = 0;
+  let foregroundArgv0: string | undefined;
   let programStatus: string | null = null;
 
   if (infoRaw) {
     try {
-      const info = JSON.parse(infoRaw) as {
-        cwd?: string;
-        title?: string;
-        program?: string;
-        status?: string;
-        command?: string[];
-        argv?: string[];
-      };
-      pwd = info.cwd;
-      title = info.title;
-      program = info.program ?? info.command?.[0] ?? info.argv?.[0];
-      programStatus = info.status ?? null;
+      const parsed = parseHerdrTerminalInfo(infoRaw);
+      pwd = parsed.pwd;
+      title = parsed.title;
+      detectedKind = parsed.detectedAgent;
+      foregroundPid = parsed.foregroundPid;
+      foregroundArgv0 = parsed.foregroundArgv0;
+      programStatus = parsed.programStatus;
     } catch (err) {
       debugLog("herdr", "Failed to parse hc get JSON", {
         terminalId,
@@ -104,8 +189,6 @@ export async function captureHerdrSnapshot(explicitTerminalId?: string): Promise
     }
   }
 
-  const detectedKind = mapProgramToAgent(program) ?? mapProgramToAgent(title);
-
   return {
     blockId: terminalId,
     title,
@@ -114,8 +197,9 @@ export async function captureHerdrSnapshot(explicitTerminalId?: string): Promise
     process: detectedKind
       ? {
           foreground: {
-            pid: 0,
+            pid: foregroundPid,
             name: detectedKind,
+            ...(foregroundArgv0 ? { argv0: foregroundArgv0 } : {}),
           },
         }
       : null,
@@ -133,11 +217,22 @@ function resolveClipboardCommand(): [string, string[]] {
   throw new Error("No supported clipboard command found (expected pbcopy, wl-copy, or xclip).");
 }
 
-function getHerdrClearKeys(agent?: AgentId): string[] {
+export function getHerdrClearKeys(agent?: AgentId, lineCount = 1): string[] {
   if (agent === "claude") {
     const keys: string[] = [];
 
     for (let i = 0; i < 40; i++) {
+      keys.push("ctrl+e", "ctrl+u", "backspace");
+    }
+
+    return keys;
+  }
+
+  if (lineCount > 1) {
+    const repeats = Math.min(lineCount + 2, 20);
+    const keys: string[] = [];
+
+    for (let i = 0; i < repeats; i++) {
       keys.push("ctrl+e", "ctrl+u", "backspace");
     }
 
@@ -152,14 +247,15 @@ export async function writeHerdrText(options: {
   text: string;
   agent?: AgentId;
   clear?: boolean;
+  clearLineCount?: number;
   submit?: boolean;
 }): Promise<HostWriteResult> {
   if (options.clear !== false) {
-    await runHc(["keys", options.paneId, ...getHerdrClearKeys(options.agent)]);
+    await runHc(["keys", options.paneId, ...getHerdrClearKeys(options.agent, options.clearLineCount)]);
   }
 
   const [clipBin, clipArgs] = resolveClipboardCommand();
-  await runCmd(clipBin, clipArgs, options.text);
+  await runCmd(clipBin, clipArgs, options.text, resolveClipboardEnv());
   await runHerdrApp(["do", "terminal.paste"]);
 
   if (options.submit) {
@@ -178,15 +274,21 @@ export async function startHerdrLoadingIndicator(options: {
   agent?: AgentId;
   originalDraft: string;
 }): Promise<LoadingIndicator> {
+  const originalLines = options.originalDraft.split("\n").length;
+  let clearedOriginal = false;
+
   return createLoadingIndicator({
     scope: "herdr",
     originalDraft: options.originalDraft,
     write: async (text) => {
+      const clearLineCount = clearedOriginal ? 1 : originalLines;
+      clearedOriginal = true;
       await writeHerdrText({
         paneId: options.paneId,
         text,
         agent: options.agent,
         clear: true,
+        clearLineCount,
         submit: false,
       });
     },

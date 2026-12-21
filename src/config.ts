@@ -12,7 +12,7 @@ export const DEFAULT_CONFIG: PluginConfig = {
     baseUrl: "https://api.anthropic.com",
     maxTokens: 1024,
     temperature: 0.2,
-    timeoutMs: 15_000,
+    timeoutMs: 60_000,
     sendEffortParam: false,
   },
   defaultMode: "balanced",

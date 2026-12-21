@@ -46,7 +46,40 @@ export function isDividerLine(line: string): boolean {
 
   if (trimmed.length < 10) return false;
 
-  return /^[─━═\-_╭╮╰╯┌┐└┘┬┴┼]+$/.test(trimmed);
+  if (/^[─━═\-_╭╮╰╯┌┐└┘┬┴┼]+$/.test(trimmed)) return true;
+
+  // Match labeled dividers such as "──────────────────── ctx 0% ──"
+  if (/^[─━═]{6,}.*[─━═]{2,}$/.test(trimmed)) {
+    const ruleChars = (trimmed.match(/[─━═]/g) ?? []).length;
+    return ruleChars / trimmed.length >= 0.6;
+  }
+
+  return false;
+}
+
+const STATUS_FOOTER_PATTERNS = [
+  /^\s*[╭╰]/,
+  /●\s*(?:READY|WORKING|BUSY|IDLE|就绪|运行中|空闲)(?=$|[\s·│◆])/,
+  /\bCTX\s*[·.█░]/,
+  /\bQUOTA\s*[▇▆▅▄▃▂▁]/,
+  /shift\+tab to cycle|\bf2 to view\b|←\s*for agents|\?\s*for shortcuts|\besc to dismiss\b/i,
+  /^\s*Auto mode:\s*edits\b/i,
+  /^\s*⚠\s*\d+\s*warning/i,
+  /\b\d+%\s*context left\b/i,
+  /^\s*pi-lens\b/i,
+  /^\s*📁\s+.*⎇/,
+  /[█░]{4,}\s+\d+(?:\.\d+)?%/,
+  /^\s*🔌\s*MCP:/,
+];
+
+export function isStatusFooterLine(line: string): boolean {
+  const trimmed = line.trim();
+
+  if (!trimmed) return false;
+
+  if (isDividerLine(trimmed)) return true;
+
+  return STATUS_FOOTER_PATTERNS.some((pattern) => pattern.test(trimmed));
 }
 
 export function isBoxBorderLine(line: string): boolean {
@@ -94,6 +127,7 @@ export function isPlaceholderText(text: string): boolean {
 
   const known = [
     "ask anything",
+    "ask codex",
     "type a message",
     "type your message",
     "send a message",
@@ -154,7 +188,12 @@ export function extractBetweenBottomDividers(
   return { startIndex: lines.length, endIndex: lines.length, draft: "", matched: false };
 }
 
-export function extractPromptLines(rawLines: string[], markerRegex: RegExp): string {
+export function extractPromptLines(
+  rawLines: string[],
+  markerRegex: RegExp,
+  options?: { allowUnmarked?: boolean },
+): string {
+  const allowUnmarked = options?.allowUnmarked ?? true;
   const nonEmpty: string[] = [];
 
   for (const raw of rawLines) {
@@ -166,22 +205,33 @@ export function extractPromptLines(rawLines: string[], markerRegex: RegExp): str
   if (nonEmpty.length === 0) return "";
 
   const result: string[] = [];
+  const fallback: string[] = [];
   let started = false;
 
   for (const line of nonEmpty) {
+    if (isStatusFooterLine(line)) {
+      if (started || fallback.length > 0) break;
+
+      continue;
+    }
+
     if (!started) {
       const m = line.match(markerRegex);
 
       if (m) {
         started = true;
-        result.push(line.slice(m[0].length).trim());
+        const firstLine = line.slice(m[0].length).trim();
+
+        if (firstLine) result.push(firstLine);
+      } else if (allowUnmarked) {
+        fallback.push(line.trim());
       }
     } else {
       result.push(line.trim());
     }
   }
 
-  const joined = (started ? result : nonEmpty).join("\n").trim();
+  const joined = (started ? result : allowUnmarked ? fallback : []).join("\n").trim();
   return isPlaceholderText(joined) ? "" : joined;
 }
 
@@ -244,7 +294,9 @@ export function extractDividerOrTail(
   }
 
   const tailStart = Math.max(0, lines.length - 8);
-  const draft = extractPromptLines(lines.slice(tailStart), promptMarkerRegex);
+  const draft = extractPromptLines(lines.slice(tailStart), promptMarkerRegex, {
+    allowUnmarked: false,
+  });
 
   return {
     confidence: draft ? labels.tailDraftConfidence : 0.2,

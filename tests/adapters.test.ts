@@ -130,6 +130,78 @@ describe("agent detection and extraction", () => {
     const snap = makeSnapshot("claude", screen);
     expect(extractDraft(snap).draft).toBe("");
   });
+
+  test("agy adapter strips labeled ctx divider and bottom status box", () => {
+    const screen = [
+      "Antigravity CLI 1.6.1",
+      "─────────────────────────────────────────────────────────────────────────────────────────────",
+      "> 小程序所有模块的单据编码增加复制按钮，同时库存管理的型号也增加复制按钮",
+      "─────────────────────────────────────────────────────────────────────────────────── ctx 0% ──",
+      "╭─  ● READY   ✦ AUTO  ◆ saas-mobile-mini-program/⎇ main · ✦ Gemini Neon (High)",
+      "╰─ CTX ········ 0.0% (0/1M) │ QUOTA ▇▇▁▁▁ 45% ◷ 2d23h",
+    ].join("\n");
+
+    const snap = makeSnapshot("agy", screen);
+    const extracted = extractDraft(snap);
+    expect(extracted.agent).toBe("agy");
+    expect(extracted.draft).toBe(
+      "小程序所有模块的单据编码增加复制按钮，同时库存管理的型号也增加复制按钮",
+    );
+  });
+
+  test("agy adapter returns empty draft when composer is empty above labeled ctx divider", () => {
+    const screen = [
+      "Antigravity CLI 1.6.1",
+      "─────────────────────────────────────────────────────────────────────────────────────────────",
+      ">",
+      "─────────────────────────────────────────────────────────────────────────────────── ctx 0% ──",
+      "╭─  ● READY   ✦ AUTO  ◆ saas-mobile-mini-program/⎇ main · ✦ Gemini Neon (High)",
+      "╰─ CTX ········ 0.0% (0/1M) │ QUOTA ▇▇▁▁▁ 45% ◷ 2d23h",
+    ].join("\n");
+
+    const snap = makeSnapshot("agy", screen);
+    expect(extractDraft(snap).draft).toBe("");
+  });
+
+  test("codex adapter strips borderless status footer lines and Ask Codex placeholder", () => {
+    const withDraft = [
+      "Done.",
+      "",
+      "› 小程序所有模块的单据编码增加复制按钮，同时库存管理的型号也增加复制按钮",
+      "",
+      "   ● 就绪  ◆ saas-mobile-mini-program ⎇ main ✦ GPT-6.3-Astra medium",
+      "  ← for agents · ? for shortcuts                                   ⚠ 3 warnings · f2 to view",
+    ].join("\n");
+
+    const snapWithDraft = makeSnapshot("codex", withDraft);
+    expect(extractDraft(snapWithDraft).draft).toBe(
+      "小程序所有模块的单据编码增加复制按钮，同时库存管理的型号也增加复制按钮",
+    );
+
+    const emptyComposer = [
+      "› Ask Codex to do anything",
+      "",
+      "   ● 就绪  ◆ saas-mobile-mini-program ⎇ main ✦ GPT-6.3-Astra medium",
+      "  ← for agents · ? for shortcuts                                   ⚠ 3 warnings · f2 to view",
+    ].join("\n");
+
+    const snapEmpty = makeSnapshot("codex", emptyComposer);
+    expect(extractDraft(snapEmpty).draft).toBe("");
+  });
+
+  test("pi adapter ignores pi-lens status footer below single divider", () => {
+    const screen = [
+      "Working on task...",
+      "────────────────────────────────────────────────────────────────────",
+      " pi-lens",
+      "📁 ~/project/gyp  ⎇ y │ 修复问题",
+      "█░░░░░░░░░ 12.8%/1.0M (auto) │ ↑290k ↓28k R4.3M CH98.3%",
+      "🔌 MCP: 12 servers enabled (2 connected)  LSP Inactive",
+    ].join("\n");
+
+    const snap = makeSnapshot("pi", screen);
+    expect(extractDraft(snap).draft).toBe("");
+  });
 });
 
 describe("formatInjectionPayload", () => {

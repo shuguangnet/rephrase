@@ -1,6 +1,7 @@
 export interface RunProcessOptions {
   stdinText?: string;
   timeoutMs?: number;
+  env?: Record<string, string | undefined>;
 }
 
 export async function runProcess(
@@ -15,6 +16,7 @@ export async function runProcess(
     stdin: options.stdinText !== undefined ? new TextEncoder().encode(options.stdinText) : "ignore",
     stdout: "pipe",
     stderr: "pipe",
+    ...(options.env ? { env: options.env } : {}),
   });
 
   const timer =
